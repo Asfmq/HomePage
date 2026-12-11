@@ -1,5 +1,5 @@
 <template>
-  <div id="search-lylme">
+  <div id="search-lylme" ref="rootEl">
     <div class="search-container">
       <div class="search-box">
         <div class="search-input-container">
@@ -9,18 +9,29 @@
               <IconComponent :icon="currentSearchEngine.icon || null" />
             </div>
             <div class="search-engine-arrow">
-              <IconComponent v-if="showDropdown" icon="#icon-up" />
-              <IconComponent v-else icon="#icon-down" />
+              <IconComponent v-if="showDropdown" icon="#icon-up" :size="16" />
+              <IconComponent v-else icon="#icon-down" :size="16" />
             </div>
           </div>
 
           <!-- Search input -->
           <input
+            ref="inputEl"
             v-model="searchQuery"
             type="text"
             class="search-input"
             :placeholder="currentSearchEngine.placeholder || '搜索…'"
-            @keyup.enter="handleSearch"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="search-suggest-list"
+            :aria-expanded="showSuggest && suggestItems.length > 0"
+            :aria-activedescendant="activeIndex >= 0 ? `search-suggest-${activeIndex}` : undefined"
+            autocomplete="off"
+            @focus="onFocus"
+            @keydown.down.prevent="moveActive(1)"
+            @keydown.up.prevent="moveActive(-1)"
+            @keydown.enter="onEnter"
+            @keydown.esc="closeSuggest"
           />
 
           <!-- Search button -->
@@ -50,11 +61,48 @@
         </div>
       </transition>
     </div>
+
+    <!--
+      联想词 / 历史记录。
+      必须放在 .search-container 之外：该容器带 backdrop-filter，会把整个子树
+      合并进毛玻璃合成层，导致下拉文字发虚（用鼠标选中文字触发重绘才会暂时变清晰）。
+    -->
+    <transition name="suggest-fade">
+      <div
+        v-if="showSuggest && suggestItems.length > 0"
+        id="search-suggest-list"
+        class="suggest-dropdown"
+        role="listbox"
+      >
+        <div class="suggest-header">
+          {{ suggestSource === 'history' ? '最近搜索' : '搜索建议' }}
+        </div>
+        <div
+          v-for="(item, index) in suggestItems"
+          :id="`search-suggest-${index}`"
+          :key="`${suggestSource}-${item}`"
+          class="suggest-item"
+          :class="{ active: index === activeIndex }"
+          role="option"
+          :aria-selected="index === activeIndex"
+          @mousedown.prevent="selectSuggestion(item)"
+          @mouseenter="activeIndex = index"
+        >
+          <span class="suggest-icon">
+            <IconComponent
+              :icon="suggestSource === 'history' ? '#icon-history' : '#icon-sousuo'"
+              :size="14"
+            />
+          </span>
+          <span class="suggest-text">{{ item }}</span>
+        </div>
+      </div>
+    </transition>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import type { SearchEngine } from '~/types/config'
 import IconComponent from './IconComponent.vue'
 
@@ -72,8 +120,29 @@ const emit = defineEmits<{
   (e: 'search', query: string, engine: SearchEngine): void
 }>()
 
+const HISTORY_KEY = 'homepage:search-history'
+const MAX_HISTORY = 10
+const MAX_SUGGEST = 8
+const SUGGEST_DEBOUNCE_MS = 250
+
+const rootEl = ref<HTMLElement | null>(null)
+const inputEl = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const showDropdown = ref(false)
+
+const suggestItems = ref<string[]>([])
+const suggestSource = ref<'engine' | 'history'>('engine')
+const showSuggest = ref(false)
+const activeIndex = ref(-1)
+const history = ref<string[]>([])
+
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let suggestController: AbortController | null = null
+/**
+ * 刚触发搜索时置位：window.open 会让原页面失焦，activeElement 仍停在输入框，
+ * 清空输入后 watch 会把历史下拉重新打开，所以搜索后短暂抑制联想弹层。
+ */
+let suppressSuggest = false
 
 // 直接使用父组件传入的配置，保证后台新增的搜索引擎即时生效
 const engines = computed<SearchEngine[]>(() => props.searchEngines ?? [])
@@ -107,39 +176,202 @@ watch(
 )
 
 const toggleDropdown = () => {
+  closeSuggest()
   showDropdown.value = !showDropdown.value
 }
 
 const selectSearchEngine = (engine: SearchEngine) => {
   selectedName.value = engine.name
   showDropdown.value = false
+  // 换引擎后候选词可能不同，按新引擎重新取一次
+  const keyword = searchQuery.value.trim()
+  if (keyword) {
+    scheduleSuggest(keyword)
+  }
 }
 
-const handleSearch = () => {
+/* ---------------- 联想词 ---------------- */
+
+function closeSuggest() {
+  showSuggest.value = false
+  activeIndex.value = -1
+}
+
+function onFocus() {
+  showDropdown.value = false
+  suppressSuggest = false
+  if (searchQuery.value.trim()) return
+  if (history.value.length) {
+    suggestItems.value = history.value.slice(0, MAX_SUGGEST)
+    suggestSource.value = 'history'
+    showSuggest.value = true
+  }
+}
+
+/** 本地搜索历史兜底：接口失败或引擎未收录时使用 */
+function matchHistory(keyword: string): string[] {
+  const lower = keyword.toLowerCase()
+  return history.value
+    .filter((item) => item.toLowerCase().includes(lower) && item !== keyword)
+    .slice(0, MAX_SUGGEST)
+}
+
+function scheduleSuggest(keyword: string) {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  debounceTimer = setTimeout(() => {
+    void fetchSuggestions(keyword)
+  }, SUGGEST_DEBOUNCE_MS)
+}
+
+async function fetchSuggestions(keyword: string) {
   const engine = currentSearchEngine.value
-  if (!engine?.url) return
+  suggestController?.abort()
 
-  const keyword = searchQuery.value.trim()
-
-  // 没有关键词时直接打开搜索引擎首页
-  if (!keyword) {
-    try {
-      const origin = new URL(engine.url).origin
-      window.open(origin, '_blank')
-    } catch {
-      // URL 非法则忽略
-    }
+  if (!engine?.url) {
+    suggestItems.value = matchHistory(keyword)
+    suggestSource.value = 'history'
+    showSuggest.value = suggestItems.value.length > 0
+    activeIndex.value = -1
     return
   }
 
-  // 引擎 URL 已有查询参数时用 & 连接，否则用 ? 连接
-  const encoded = encodeURIComponent(keyword)
-  const searchUrl = buildSearchUrl(engine.url, encoded)
+  const controller = new AbortController()
+  suggestController = controller
 
-  window.open(searchUrl, '_blank')
+  try {
+    const res = await $fetch<{ suggestions?: string[] }>('/api/suggest', {
+      query: { engine: engine.url, q: keyword },
+      signal: controller.signal
+    })
+    // 输入已变化，丢弃过期结果
+    if (searchQuery.value.trim() !== keyword) return
 
-  emit('search', keyword, engine)
+    const list = (res?.suggestions ?? []).filter(Boolean).slice(0, MAX_SUGGEST)
+    if (list.length) {
+      suggestItems.value = list
+      suggestSource.value = 'engine'
+    } else {
+      suggestItems.value = matchHistory(keyword)
+      suggestSource.value = 'history'
+    }
+    showSuggest.value = suggestItems.value.length > 0
+    activeIndex.value = -1
+  } catch {
+    if (controller.signal.aborted) return
+    if (searchQuery.value.trim() !== keyword) return
+    suggestItems.value = matchHistory(keyword)
+    suggestSource.value = 'history'
+    showSuggest.value = suggestItems.value.length > 0
+    activeIndex.value = -1
+  }
+}
+
+watch(searchQuery, (value) => {
+  if (debounceTimer) clearTimeout(debounceTimer)
+  suggestController?.abort()
+
+  const keyword = value.trim()
+
+  if (!keyword) {
+    if (suppressSuggest) {
+      closeSuggest()
+      return
+    }
+    suggestItems.value = history.value.slice(0, MAX_SUGGEST)
+    suggestSource.value = 'history'
+    showSuggest.value = suggestItems.value.length > 0 && document.activeElement === inputEl.value
+    activeIndex.value = -1
+    return
+  }
+
+  showSuggest.value = true
+  activeIndex.value = -1
+  scheduleSuggest(keyword)
+})
+
+function moveActive(delta: number) {
+  if (!suggestItems.value.length) {
+    onFocus()
+    return
+  }
+  const total = suggestItems.value.length
+  if (!showSuggest.value) {
+    showSuggest.value = true
+  }
+  if (activeIndex.value < 0) {
+    activeIndex.value = delta > 0 ? 0 : total - 1
+    return
+  }
+  activeIndex.value = (activeIndex.value + delta + total) % total
+}
+
+/* ---------------- 搜索 ---------------- */
+
+function pushHistory(word: string) {
+  const next = [word, ...history.value.filter((item) => item !== word)].slice(0, MAX_HISTORY)
+  history.value = next
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(next))
+  } catch {
+    // 隐私模式等场景下 localStorage 不可用，忽略即可
+  }
+}
+
+function runSearch(word: string) {
+  const engine = currentSearchEngine.value
+  if (!engine?.url) return
+
+  const url = buildSearchUrl(engine.url, encodeURIComponent(word))
+  window.open(url, '_blank')
+
+  pushHistory(word)
+  emit('search', word, engine)
+
+  suppressSuggest = true
+  inputEl.value?.blur()
   searchQuery.value = ''
+  closeSuggest()
+
+  // watch 在微任务里执行，留一个宏任务再解除抑制，避免历史下拉被重新打开
+  setTimeout(() => {
+    suppressSuggest = false
+  }, 300)
+}
+
+const handleSearch = () => {
+  const keyword = searchQuery.value.trim()
+  if (keyword) {
+    runSearch(keyword)
+    return
+  }
+
+  // 没有关键词时直接打开搜索引擎首页
+  const engine = currentSearchEngine.value
+  if (!engine?.url) return
+  try {
+    const origin = new URL(engine.url).origin
+    window.open(origin, '_blank')
+  } catch {
+    // URL 非法则忽略
+  }
+  closeSuggest()
+}
+
+function selectSuggestion(item: string) {
+  runSearch(item)
+}
+
+function onEnter(event: KeyboardEvent) {
+  // 中文输入法确认候选词时不应触发搜索
+  if (event.isComposing) return
+  if (activeIndex.value >= 0) {
+    const picked = suggestItems.value[activeIndex.value]
+    if (picked) {
+      selectSuggestion(picked)
+      return
+    }
+  }
+  handleSearch()
 }
 
 /**
@@ -158,6 +390,39 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   const separator = url.includes('?') ? '&' : '?'
   return `${url}${separator}q=${encodedKeyword}`
 }
+
+/* ---------------- 生命周期 ---------------- */
+
+function onDocumentClick(event: MouseEvent) {
+  if (!rootEl.value) return
+  if (rootEl.value.contains(event.target as Node)) return
+  closeSuggest()
+  showDropdown.value = false
+}
+
+onMounted(() => {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        history.value = parsed
+          .filter((item): item is string => typeof item === 'string')
+          .slice(0, MAX_HISTORY)
+      }
+    }
+  } catch {
+    // 历史记录损坏时忽略，不影响搜索
+  }
+
+  document.addEventListener('click', onDocumentClick)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick)
+  if (debounceTimer) clearTimeout(debounceTimer)
+  suggestController?.abort()
+})
 </script>
 
 <style scoped>
@@ -166,6 +431,14 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   max-width: 1200px;
   margin: 0 auto;
   position: relative;
+  /* 抬高整块搜索区，避免联想下拉被后面的分类区（contain: layout）覆盖 */
+  z-index: 10;
+  /*
+   * 关键：#main 上有 `text-shadow: 0 0 3px rgba(0,0,0,.7)`（给页面白字加描边），
+   * 它是可继承属性，会让联想下拉/引擎名/输入框的深色小字都套上一圈 3px 黑灰晕，
+   * 15px 中文笔画间隙被填死，看起来就是"糊"。这里整块关掉，页面其它文字不受影响。
+   */
+  text-shadow: none;
 }
 
 .search-container {
@@ -220,6 +493,9 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
 .search-engine-icon :deep(svg) {
   width: 20px;
   height: 20px;
+  /* 全局 svg.icon 带左右 margin，会把图标挤出容器并被 flex 压缩 */
+  margin: 0;
+  flex-shrink: 0;
 }
 
 .search-engine-arrow {
@@ -231,6 +507,13 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   color: #666;
 }
 
+.search-engine-arrow :deep(svg) {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
 .search-input {
   flex: 1;
   border: none;
@@ -239,6 +522,8 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   outline: none;
   color: #333;
   padding: 12px 0;
+  /* 表单控件默认用 Arial，会和页面其它文字（含候选词）不一致，这里统一字体栈 */
+  font-family: inherit;
 }
 
 .search-input::placeholder {
@@ -266,6 +551,80 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   transform: scale(1.05);
 }
 
+/* 联想词 / 历史记录下拉 */
+.suggest-dropdown {
+  position: absolute;
+  /*
+   * 相对 #search-lylme 定位（下拉已移出 .search-container）。
+   * 9px = 容器 1px 边框 + .search-box 8px 内边距，与输入框左右边缘对齐。
+   */
+  top: 100%;
+  left: 9px;
+  right: 9px;
+  z-index: 60;
+  padding: 6px;
+  border-radius: 16px;
+  /*
+   * 不使用 backdrop-filter：背景接近纯白，模糊几乎看不出来，
+   * 却会让整层变成独立合成层，文字在部分环境下会发虚。
+   * 底色用不透明纯白，也避免半透明合成对文字边缘的柔化。
+   */
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.suggest-header {
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  /* 页面整体 font-weight 是 700，灰底小字用粗体会发糊，这里显式恢复常规字重 */
+  font-weight: 400;
+  color: #999;
+}
+
+.suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 15px;
+  /* 同上：覆盖 #main 继承下来的 700，14px 粗体中文在浅底上很容易糊 */
+  font-weight: 400;
+  color: #333;
+}
+
+.suggest-item.active {
+  background: rgba(74, 144, 226, 0.12);
+}
+
+.suggest-icon {
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  flex-shrink: 0;
+}
+
+/* 全局 svg.icon 带左右 margin，且默认会被 flex 压缩，这里统一压成 14px */
+.suggest-icon :deep(svg) {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.suggest-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 移动端适配 */
 @media (max-width: 768px) {
   .search-box {
@@ -290,6 +649,17 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   .search-input {
     font-size: 14px;
     padding: 10px 0;
+  }
+
+  .suggest-item {
+    padding: 8px;
+    font-size: 14px;
+  }
+
+  .suggest-dropdown {
+    /* 移动端 .search-box 内边距是 6px，加上 1px 边框 */
+    left: 7px;
+    right: 7px;
   }
 }
 </style>
@@ -326,6 +696,20 @@ function buildSearchUrl(url: string, encodedKeyword: string): string {
   overflow: hidden;
   margin-top: 12px;
   /* animation: dropdownSlideIn 0.1s ease-out; */
+}
+
+/* 联想词下拉出现动画 */
+.suggest-fade-enter-active,
+.suggest-fade-leave-active {
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+
+.suggest-fade-enter-from,
+.suggest-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 @keyframes dropdownSlideIn {

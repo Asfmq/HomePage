@@ -159,7 +159,7 @@ export const defaultConfig: SiteConfig = {
           },
           {
             name: 'dsh',
-            url: 'dsh.asfmq.cn',
+            url: 'https://dsh.asfmq.cn',
             icon: 'https://ts2.tc.mm.bing.net/th/id/ODF.KzCeWNStUCs8vICyeYlCqA?w=32&h=32&qlt=91&pcl=fffffa&o=6&pid=1.2'
           }
         ]

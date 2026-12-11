@@ -27,7 +27,8 @@ Node.js >= 22.12 is required (`engines` in `package.json`). There is no automate
 - Config storage: `server/utils/config-store.ts`. `STORAGE_TYPE=qiniu` for production/Vercel; `STORAGE_TYPE=local` for development/Docker, using `CONFIG_FILE_PATH` (default `./site-config.json`).
 - Config API: `GET /api/config` (public, strips `_admin`), `POST /api/config` (admin).
 - Auth API: `POST /api/auth/login`, `GET /api/auth/verify`, `POST /api/auth/logout`, `POST /api/auth/change-password`.
-- Utility API: `GET /api/fetch-site-info` (admin only, SSRF-guarded), `GET /api/health`.
+- Utility API: `GET /api/fetch-site-info` (admin only, SSRF-guarded), `GET /api/suggest` (public, search-suggestion proxy with a built-in engine whitelist), `GET /api/health`.
+- Search suggestions: `components/SearchBox.vue` debounces input (250ms) and calls `GET /api/suggest`; engines without a whitelisted provider fall back to the local search history kept in `localStorage`.
 - `/admin` is protected by `middleware/auth.ts`, which verifies via `/api/auth/verify` on both server (forwarding the request cookie) and client.
 
 ## Configuration

@@ -60,86 +60,86 @@
       <div id="main">
         <div id="show_time">{{ currentTime }}</div>
         <div id="show_date">{{ currentDate }}</div>
-      </div>
 
-      <!-- Search Box Component -->
-      <SearchBox
-        :search-engines="config.links.searchEngines"
-        :initial-engine="config.links.searchEngines?.[0]"
-        @search="handleSearch"
-      />
+        <!-- Search Box Component -->
+        <SearchBox
+          :search-engines="config.links.searchEngines"
+          :initial-engine="config.links.searchEngines?.[0]"
+          @search="handleSearch"
+        />
 
-      <!-- Categories -->
-      <div id="categories">
-        <template
-          v-for="(category, categoryIndex) in config.links.categories"
-          :key="category.title"
-        >
-          <div
-            class="category-container"
-            draggable="true"
-            :class="{ dragging: isCategoryDragging(categoryIndex) }"
-            @dragstart="onCategoryDragStart($event, categoryIndex)"
-            @dragover.prevent="onCategoryDragOver($event, categoryIndex)"
-            @dragenter.prevent="onCategoryDragEnter($event, categoryIndex)"
-            @drop="onCategoryDrop($event, categoryIndex)"
+        <!-- Categories -->
+        <div id="categories">
+          <template
+            v-for="(category, categoryIndex) in config.links.categories"
+            :key="category.title"
           >
-            <div class="category-title">
-              <IconComponent :icon="category.icon" type="title" size="20" class="title-icon" />
-              <span
-                style="cursor: pointer"
-                title="点击编辑分类"
-                @click="editCategory(categoryIndex)"
-                >{{ category.title }}</span
-              >
-              <span class="edit-tools">
-                <a
-                  href="javascript:void(0)"
-                  class="btn btn-sm btn-link"
+            <div
+              class="category-container"
+              draggable="true"
+              :class="{ dragging: isCategoryDragging(categoryIndex) }"
+              @dragstart="onCategoryDragStart($event, categoryIndex)"
+              @dragover.prevent="onCategoryDragOver($event, categoryIndex)"
+              @dragenter.prevent="onCategoryDragEnter($event, categoryIndex)"
+              @drop="onCategoryDrop($event, categoryIndex)"
+            >
+              <div class="category-title">
+                <IconComponent :icon="category.icon" type="title" size="20" class="title-icon" />
+                <span
+                  style="cursor: pointer"
+                  title="点击编辑分类"
                   @click="editCategory(categoryIndex)"
+                  >{{ category.title }}</span
                 >
-                  <IconComponent icon="#icon-edit" size="16" />
-                </a>
-              </span>
+                <span class="edit-tools">
+                  <a
+                    href="javascript:void(0)"
+                    class="btn btn-sm btn-link"
+                    @click="editCategory(categoryIndex)"
+                  >
+                    <IconComponent icon="#icon-edit" size="16" />
+                  </a>
+                </span>
+              </div>
+              <ul class="category-links" @dragover.prevent="onDragOverContainer($event)">
+                <li
+                  v-for="(link, linkIndex) in category.links"
+                  :key="link.url"
+                  class="lylme-3"
+                  draggable="true"
+                  :class="{ dragging: isLinkDragging(categoryIndex, linkIndex) }"
+                  @dragstart.stop="onLinkDragStart($event, categoryIndex, linkIndex)"
+                  @dragover.prevent="onLinkDragOver($event, categoryIndex)"
+                  @dragenter.prevent="onLinkDragEnter($event, categoryIndex, linkIndex)"
+                  @drop.stop="onLinkDrop($event, categoryIndex, linkIndex)"
+                >
+                  <a href="javascript:void(0)" @click="openLinkModal(categoryIndex, linkIndex)">
+                    <IconComponent
+                      :icon="link.icon"
+                      type="link"
+                      size="45"
+                      class="link-icon"
+                      loading="lazy"
+                    />
+                    <span>{{ link.name }}</span>
+                  </a>
+                </li>
+                <li class="lylme-3 add-link">
+                  <a href="javascript:void(0)" @click="addNewLink(categoryIndex)">
+                    <IconComponent icon="#icon-addlink" size="45" class="link-icon" />
+                    <span>添加链接</span>
+                  </a>
+                </li>
+              </ul>
             </div>
-            <ul class="category-links" @dragover.prevent="onDragOverContainer($event)">
-              <li
-                v-for="(link, linkIndex) in category.links"
-                :key="link.url"
-                class="lylme-3"
-                draggable="true"
-                :class="{ dragging: isLinkDragging(categoryIndex, linkIndex) }"
-                @dragstart.stop="onLinkDragStart($event, categoryIndex, linkIndex)"
-                @dragover.prevent="onLinkDragOver($event, categoryIndex)"
-                @dragenter.prevent="onLinkDragEnter($event, categoryIndex, linkIndex)"
-                @drop.stop="onLinkDrop($event, categoryIndex, linkIndex)"
-              >
-                <a href="javascript:void(0)" @click="openLinkModal(categoryIndex, linkIndex)">
-                  <IconComponent
-                    :icon="link.icon"
-                    type="link"
-                    size="45"
-                    class="link-icon"
-                    loading="lazy"
-                  />
-                  <span>{{ link.name }}</span>
-                </a>
-              </li>
-              <li class="lylme-3 add-link">
-                <a href="javascript:void(0)" @click="addNewLink(categoryIndex)">
-                  <IconComponent icon="#icon-addlink" size="45" class="link-icon" />
-                  <span>添加链接</span>
-                </a>
-              </li>
-            </ul>
-          </div>
-        </template>
+          </template>
 
-        <!-- Add Category Button -->
-        <div class="category-container">
-          <div class="category-title add-category" @click="showAddCategoryModal = true">
-            <IconComponent icon="#icon-add" type="title" size="20" class="title-icon" />
-            <span>添加分类</span>
+          <!-- Add Category Button -->
+          <div class="category-container">
+            <div class="category-title add-category" @click="showAddCategoryModal = true">
+              <IconComponent icon="#icon-add" type="title" size="20" class="title-icon" />
+              <span>添加分类</span>
+            </div>
           </div>
         </div>
       </div>
@@ -700,8 +700,6 @@ const isCategoryDragging = (categoryIndex: number) => {
 </script>
 
 <style scoped>
-@import url('~/assets/css/variables.css');
-
 #copyright {
   color: #ffffff;
 }
@@ -720,9 +718,6 @@ const isCategoryDragging = (categoryIndex: number) => {
   font-size: 14px;
   text-align: center;
 }
-@import url('~/assets/css/style.css');
-@import url('~/assets/css/index.css');
-
 /* Admin navigation styles */
 .navbar-nav .nav-link svg,
 .navbar-nav-right .nav-link svg {

@@ -239,6 +239,7 @@ GET  /api/auth/check    # 检查认证状态
 
 ```http
 GET /api/fetch-site-info?url={url}  # 获取网站信息
+GET /api/suggest?engine={url}&q={kw} # 搜索联想词（服务端代理，内置引擎白名单）
 GET /api/health                      # 健康检查
 ```
 
@@ -246,7 +247,9 @@ GET /api/health                      # 健康检查
 
 ### SearchBox 搜索框组件
 
-- **功能**: 多搜索引擎切换，搜索建议
+- **功能**: 多搜索引擎切换，实时搜索建议（250ms 防抖）
+- **联想来源**: 服务端 `/api/suggest` 代理，支持百度 / Bing / 搜狗 / 360 / Google / DuckDuckGo / B站；未收录的引擎回退到本地搜索历史
+- **交互**: ↑/↓ 选择候选，Enter 搜索，Esc 关闭，点击候选直接搜索
 - **Props**: `searchEngines`, `initial-engine`
 - **Events**: `search`
 
@@ -260,10 +263,10 @@ GET /api/health                      # 健康检查
 
 ### 搜索功能
 
-- 支持 3 个默认搜索引擎：必应、百度、搜狗
-- 实时搜索建议（带防抖）
-- 搜索历史记录
-- 键盘快捷键支持
+- 多引擎切换（默认配置含必应、百度、搜狗、知乎、B站、微博、谷歌、翻译）
+- 实时搜索建议（250ms 防抖，服务端 `/api/suggest` 代理各引擎联想接口）
+- 搜索历史记录（localStorage，最多 10 条，接口不可用时自动兜底）
+- 键盘支持：↑/↓ 选择候选、Enter 搜索、Esc 关闭下拉
 
 ### 响应式设计
 

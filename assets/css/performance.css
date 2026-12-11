@@ -37,8 +37,14 @@
 }
 
 /* Optimize backdrop filters */
+/*
+ * 这里原本是 `#search-lylme { will-change: backdrop-filter }`。
+ * 它会强制整块搜索区常驻独立合成层：内部下拉的文字在部分环境（尤其
+ * Windows 非整数缩放）下会发虚，而对静态 backdrop-filter 几乎没有性能收益，
+ * 因此移除。搜索区自身的层叠上下文由 SearchBox.vue 的 z-index 保证。
+ */
 #search-lylme {
-  will-change: backdrop-filter;
+  will-change: auto;
 }
 
 /* CSS containment for better performance */
